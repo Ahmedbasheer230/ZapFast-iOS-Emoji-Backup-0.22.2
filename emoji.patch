@@ -1,0 +1,21 @@
+--- a/src/emoji.rs
++++ b/src/emoji.rs
+@@ -15,8 +15,8 @@
+ 
+ pub use fastframe_emoji::{PLACEHOLDER, only_emoji};
+ 
+-/// Noto Color Emoji, behind the platform's font.
+-const BUNDLED: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji.ttf");
++/// Personal emoji artwork with bundled fallback glyphs.
++const BUNDLED: &[u8] = include_bytes!("../assets/fonts/ChatEmoji.ttf");
+ 
+ /// The newest emoji version the bundled font draws in full (Noto Color
+ /// Emoji 2.057 has Emoji 18.0). Raise it with the font: a test checks that
+@@ -46,6 +46,7 @@
+     static ONCE: std::sync::Once = std::sync::Once::new();
+     ONCE.call_once(|| {
+         fastframe_emoji::EmojiSetup::default()
++            .system(false)
+             .bundled(BUNDLED)
+             .synchronous(cfg!(any(test, feature = "demo")))
+             .install();
