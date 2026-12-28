@@ -1,0 +1,103 @@
+name: Import pinned ZapFast source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-source.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'Ahmedbasheer230/ZapFast-iOS-Emoji' && github.event.before == 'c0c689f98519be2471f416f8a6c6888299d5af4f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Copy the verified source tree and apply the emoji customization
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e Cargo.toml
+          base=a9992c0363156f2b07de5bf7ff0e125dd617f9b5
+          git init -q "$RUNNER_TEMP/original"
+          git -C "$RUNNER_TEMP/original" fetch --no-tags --depth=1 https://github.com/crmne/zapfast.git "$base"
+          test "$(git -C "$RUNNER_TEMP/original" rev-parse FETCH_HEAD^{tree})" = b27868eccbf8ded060e2ce788f50ef22767579ad
+          mkdir "$RUNNER_TEMP/project"
+          git -C "$RUNNER_TEMP/original" archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/project"
+          mv .github/workflows .github/upstream-workflows
+          mv .github/FUNDING.yml .github/upstream-FUNDING.yml
+          mv README.md README-upstream.md
+          cp -a . "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE"
+          git add -f .
+          git apply --check emoji.patch
+          git apply emoji.patch
+          python3 - <<'PY'
+          from pathlib import Path
+          src = Path('src/emoji.rs')
+          s = src.read_text()
+          s = '//! Use an optional local colour emoji font with a bundled Noto default.\n' + s[s.index('//!\n'):]
+          s = s.replace('include_bytes!("../assets/fonts/ChatEmoji.ttf")', 'include_bytes!(env!("ZAPFAST_EMOJI_FONT"))')
+          src.write_text(s)
+          build = Path('build.rs')
+          selection = '''    let custom = std::path::Path::new("assets/fonts/ChatEmoji.ttf");
+              println!("cargo:rerun-if-changed=assets/fonts");
+              let font = if custom.is_file() {
+                  "ChatEmoji.ttf"
+              } else {
+                  "NotoColorEmoji.ttf"
+              };
+              println!("cargo:rustc-env=ZAPFAST_EMOJI_FONT=../assets/fonts/{font}");
+          '''
+          build.write_text(build.read_text().replace('fn main() {\n', 'fn main() {\n' + selection))
+          PY
+          echo '/assets/fonts/ChatEmoji.ttf' >> .gitignore
+          git diff -- .gitignore src/emoji.rs build.rs > emoji.patch
+          git apply --check --reverse emoji.patch
+          test -s assets/fonts/NotoColorEmoji.ttf
+          grep -q 'system(false)' src/emoji.rs
+          grep -q 'ZAPFAST_EMOJI_FONT' build.rs
+          cat > README.md <<'DOC'
+          # ZapFast · iOS-style emoji for Windows
+
+          This community edition of [ZapFast 0.22.2](https://github.com/crmne/zapfast/tree/v0.22.2) lets you bundle a compatible color emoji font at build time. The setting affects only the desktop client. WhatsApp messages remain standard Unicode text.
+
+          ![Example with a custom font](Emoji-Preview.png)
+
+          The preview shows a custom Apple-style build. A clean checkout uses the included Noto Color Emoji font. The public source tree excludes the custom font and Windows binary.
+
+          ## Build from source
+
+          1. Install Rust with rustup and the [platform prerequisites](https://zapfast.rocks/getting-started/).
+          2. Clone this repository and enter the project directory.
+
+          ```sh
+          git clone https://github.com/Ahmedbasheer230/ZapFast-iOS-Emoji.git
+          cd ZapFast-iOS-Emoji
+          ```
+
+          3. Optionally place a compatible color emoji font you have permission to use at `assets/fonts/ChatEmoji.ttf`. Use a CBDT/CBLC font covering the emoji listed by ZapFast. This path is ignored by Git. Remove it and rebuild to restore Noto.
+          4. Run the focused tests and build the application.
+
+          ```sh
+          cargo test --locked --lib emoji::tests
+          cargo build --locked --release
+          ```
+
+          The Windows executable is written to `target/release/zapfast.exe`. To preview the interface with sample data, run `cargo run --locked --features demo -- --demo`.
+
+          ## What changed
+
+          [build.rs](build.rs) chooses the font. [src/emoji.rs](src/emoji.rs) uses the bundled renderer so the platform font cannot override it. [emoji.patch](emoji.patch) contains these source changes against [the pinned upstream commit](https://github.com/crmne/zapfast/commit/a9992c0363156f2b07de5bf7ff0e125dd617f9b5). The upstream workflows are preserved as [inactive reference files](.github/upstream-workflows). See the [original README](README-upstream.md), [demo guide](DEMO.md) and [packaging guide](PACKAGING.md).
+
+          ## Credits
+
+          ZapFast by Carmine Paolino is distributed under the [MIT license](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md), [Noto license](assets/fonts/NotoColorEmoji-LICENSE.txt) and [emoji data license](emoji-data-LICENSE.txt). Preview artwork © Apple Inc. via [emoji-data](https://github.com/iamcal/emoji-data). The code license does not cover the artwork.
+
+          This project is unofficial and unaffiliated with the upstream maintainers, Apple, WhatsApp or Meta. Using an unofficial WhatsApp client can put your account at risk.
+          DOC
+          git add README.md .gitignore src/emoji.rs build.rs emoji.patch
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import ZapFast v0.22.2 source and support a local color emoji font' --quiet
+          git push origin HEAD:main
